@@ -424,6 +424,38 @@ func TestCodexProfileDisablesUnassignedAndBridgesHTTP(t *testing.T) {
 	}
 }
 
+func TestCodexProfileDisablesUnassignedHTTPWithoutMCPProxy(t *testing.T) {
+	old := execLookPath
+	execLookPath = func(file string) (string, error) { return "", os.ErrNotExist }
+	defer func() { execLookPath = old }()
+
+	all := []Server{
+		{
+			Name:      "remote",
+			Transport: TransportHTTP,
+			URL:       "https://example.test/mcp",
+		},
+		{
+			Name:      "local",
+			Transport: TransportStdio,
+			Command:   "local-mcp",
+		},
+	}
+	profile, unavailable := CodexProfile(nil, all)
+	if len(unavailable) != 0 {
+		t.Fatalf("unexpected unavailable: %+v", unavailable)
+	}
+	overrides := strings.Join(CodexConfigOverrides(profile), "\n")
+	for _, want := range []string{
+		"mcp_servers.remote.enabled=false",
+		"mcp_servers.local.enabled=false",
+	} {
+		if !strings.Contains(overrides, want) {
+			t.Fatalf("overrides missing %q:\n%s", want, overrides)
+		}
+	}
+}
+
 func TestSanitizeName(t *testing.T) {
 	for _, tc := range []struct {
 		name string
