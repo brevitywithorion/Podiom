@@ -136,6 +136,95 @@ func TestEnsureClaudeWorkspaceLink(t *testing.T) {
 	}
 }
 
+func TestEnsureClaudeWorkspaceLinkRepairsDangling(t *testing.T) {
+	oldHome := filepath.Join(t.TempDir(), "old-home")
+	t.Setenv(EnvHome, oldHome)
+	if err := Provision(); err != nil {
+		t.Fatal(err)
+	}
+	ws := t.TempDir()
+	if err := EnsureClaudeWorkspaceLink(ws); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(oldHome); err != nil {
+		t.Fatal(err)
+	}
+
+	newHome := filepath.Join(t.TempDir(), "new-home")
+	t.Setenv(EnvHome, newHome)
+	if err := Provision(); err != nil {
+		t.Fatal(err)
+	}
+	newRoots, err := DefaultRoots()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := EnsureClaudeWorkspaceLink(ws); err != nil {
+		t.Fatalf("EnsureClaudeWorkspaceLink on dangling link: %v", err)
+	}
+	link := filepath.Join(ws, ".claude", "skills")
+	if _, err := os.Stat(link); err != nil {
+		t.Fatalf("workspace skills link still dangles: %v", err)
+	}
+	target, err := os.Readlink(link)
+	if err != nil || target != newRoots.Agents {
+		t.Fatalf("link target = %q, want new union %q", target, newRoots.Agents)
+	}
+}
+
+func TestEnsureClaudeWorkspaceLinkPreservesExisting(t *testing.T) {
+	_ = rootsIn(t)
+
+	t.Run("real directory with file", func(t *testing.T) {
+		ws := t.TempDir()
+		link := filepath.Join(ws, ".claude", "skills")
+		if err := os.MkdirAll(link, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		sentinel := filepath.Join(link, "keep.txt")
+		if err := os.WriteFile(sentinel, []byte("keep"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := EnsureClaudeWorkspaceLink(ws); err != nil {
+			t.Fatalf("EnsureClaudeWorkspaceLink errored: %v", err)
+		}
+		info, err := os.Lstat(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			t.Fatalf(".claude/skills was replaced: mode=%v", info.Mode())
+		}
+		data, err := os.ReadFile(sentinel)
+		if err != nil || string(data) != "keep" {
+			t.Fatalf("sentinel file altered: data=%q err=%v", data, err)
+		}
+	})
+
+	t.Run("symlink to another existing directory", func(t *testing.T) {
+		ws := t.TempDir()
+		customTarget := t.TempDir()
+		claudeDir := filepath.Join(ws, ".claude")
+		if err := os.MkdirAll(claudeDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(claudeDir, "skills")
+		if err := os.Symlink(customTarget, link); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := EnsureClaudeWorkspaceLink(ws); err != nil {
+			t.Fatalf("EnsureClaudeWorkspaceLink errored: %v", err)
+		}
+		target, err := os.Readlink(link)
+		if err != nil || target != customTarget {
+			t.Fatalf("link target = %q, want custom target %q", target, customTarget)
+		}
+	})
+}
+
 func TestRelinkIdempotentAndNoClobber(t *testing.T) {
 	r := rootsIn(t)
 	writeSkill(t, r.Native[SourceClaude], "linkme", "to link", "")
